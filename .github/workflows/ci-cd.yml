@@ -1,0 +1,176 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+      - name: Install dependencies
+        run: npm install
+      - name: Run linting
+        run: npm run lint
+
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_PASSWORD: password
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mongo:
+        image: mongo:7
+        options: >-
+          --health-cmd mongo --eval 'db.runCommand("ping").ok'
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+      - name: Setup Go
+        uses: actions/setup-go@v4
+        with:
+          go-version: "1.21"
+      - name: Install dependencies
+        run: npm install
+      - name: Install Go dependencies
+        run: |
+          cd apps/auth-service
+          go mod tidy
+      - name: Run API tests
+        run: |
+          cd apps/auth-service && go test ./handlers/...
+          npx nx run-many --target=test --projects=api-gateway,profile-service,discovery-service,messaging-service,billing-service,notification-service
+        env:
+          DATABASE_URL: postgresql://postgres:password@localhost:5432/dating_app
+          MONGODB_URL: mongodb://localhost:27017/dating_app
+          REDIS_URL: redis://localhost:6379
+          JWT_SECRET: test_secret
+      - name: Run E2E tests
+        run: |
+          cd apps/web
+          npm run e2e:ci  # Assuming we add a CI script for Cypress
+      - name: Start API Gateway for security scans
+        run: |
+          cd apps/api-gateway
+          npm install
+          npm start &
+          sleep 30
+      - name: Run security scans
+        run: |
+          cd tests/security
+          ./npm-audit.sh
+          ./zap-scan.sh
+      - name: Stop API Gateway
+        run: pkill -f "node src/index.js" || true
+
+  build-and-push:
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+      - name: Build and push auth-service
+        uses: docker/build-push-action@v5
+        with:
+          context: ./apps/auth-service
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/dating-app-auth-service:latest
+      - name: Build and push api-gateway
+        uses: docker/build-push-action@v5
+        with:
+          context: ./apps/api-gateway
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/dating-app-api-gateway:latest
+      - name: Build and push profile-service
+        uses: docker/build-push-action@v5
+        with:
+          context: ./apps/profile-service
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/dating-app-profile-service:latest
+      - name: Build and push discovery-service
+        uses: docker/build-push-action@v5
+        with:
+          context: ./apps/discovery-service
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/dating-app-discovery-service:latest
+      - name: Build and push messaging-service
+        uses: docker/build-push-action@v5
+        with:
+          context: ./apps/messaging-service
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/dating-app-messaging-service:latest
+      - name: Build and push billing-service
+        uses: docker/build-push-action@v5
+        with:
+          context: ./apps/billing-service
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/dating-app-billing-service:latest
+      - name: Build and push notification-service
+        uses: docker/build-push-action@v5
+        with:
+          context: ./apps/notification-service
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/dating-app-notification-service:latest
+      - name: Build and push web
+        uses: docker/build-push-action@v5
+        with:
+          context: ./apps/web
+          push: true
+          tags: ${{ secrets.DOCKER_USERNAME }}/dating-app-web:latest
+      - name: Build and push monitoring images
+        run: |
+          docker build -t ${{ secrets.DOCKER_USERNAME }}/dating-app-prometheus:latest ./monitoring/prometheus
+          docker build -t ${{ secrets.DOCKER_USERNAME }}/dating-app-grafana:latest ./monitoring/grafana
+          docker push ${{ secrets.DOCKER_USERNAME }}/dating-app-prometheus:latest
+          docker push ${{ secrets.DOCKER_USERNAME }}/dating-app-grafana:latest
+
+  deploy:
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Prisma migrations
+        run: ./tools/scripts/migrate.sh
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - name: Deploy to Railway
+        run: |
+          # Add deployment commands for Railway/AWS
+          echo "Deploying to Railway/AWS"
+          # Use Railway CLI or AWS CLI here
+      - name: Deploy monitoring services
+        run: |
+          # Deploy monitoring services to Kubernetes or cloud
+          echo "Deploying monitoring services"
+          # kubectl apply -f k8s/prometheus-deployment.yaml
+          # kubectl apply -f k8s/grafana-deployment.yaml
+          # kubectl apply -f k8s/jaeger-deployment.yaml

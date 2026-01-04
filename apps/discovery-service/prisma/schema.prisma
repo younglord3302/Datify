@@ -1,0 +1,63 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  age       Int?
+  gender    String?
+  location  String?
+  bio       String?
+  interests String[] // Array of interests
+  embedding Float[] // OpenAI embedding vector
+  preferences GenderPreferences?
+  swipes    Swipe[] @relation("swipes")
+  targetSwipes Swipe[] @relation("targetSwipes")
+  matches1  Match[] @relation("matches1")
+  matches2  Match[] @relation("matches2")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model GenderPreferences {
+  id       String @id @default(cuid())
+  userId   String @unique
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  gender   String
+  minAge   Int?
+  maxAge   Int?
+  location String?
+}
+
+model Swipe {
+  id           String   @id @default(cuid())
+  userId       String
+  targetUserId String
+  action       String   // 'like' or 'dislike'
+  createdAt    DateTime @default(now())
+  user         User     @relation("swipes", fields: [userId], references: [id])
+  targetUser   User     @relation("targetSwipes", fields: [targetUserId], references: [id])
+
+  @@unique([userId, targetUserId])
+}
+
+model Match {
+  id        String   @id @default(cuid())
+  userId1   String
+  userId2   String
+  createdAt DateTime @default(now())
+  user1     User     @relation("matches1", fields: [userId1], references: [id])
+  user2     User     @relation("matches2", fields: [userId2], references: [id])
+
+  @@unique([userId1, userId2])
+}

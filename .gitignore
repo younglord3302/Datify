@@ -1,0 +1,37 @@
+# General
+node_modules
+dist
+build
+.DS_Store
+*.log
+.env
+.env.local
+.env.*.local
+.cache
+.parcel-cache
+
+# Gemini/AI Artifacts
+.gemini
+brain
+task.md
+implementation_plan.md
+walkthrough.md
+
+# IDEs
+.vscode
+.idea
+.fleet
+.nova
+*.swp
+*.swo
+
+# Nx & Tools
+.nx/
+nx-cache/
+
+# Coverage
+coverage
+
+# Temporary
+tmp/
+.temp/

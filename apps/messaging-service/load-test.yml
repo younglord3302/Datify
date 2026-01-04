@@ -1,0 +1,47 @@
+config:
+  target: 'http://localhost:3004'
+  processor: './load-test-processor.js'
+  phases:
+  - duration: 60
+    arrivalCount: 10
+    name: Ramp up connections
+  - duration: 300
+    arrivalCount: 50
+    name: Sustained load
+  - duration: 60
+    arrivalCount: 100
+    name: Peak load
+  defaults:
+    headers:
+      Authorization: 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOjEsImlhdCI6MTY4MzY5MzYwMCwiZXhwIjoxNjgzNjk3MjAwfQ.example' # Mock token
+
+scenarios:
+- name: 'WebSocket Chat Simulation'
+  engine: 'socketio'
+  config:
+    transports: [ 'websocket' ]
+    auth:
+      token: '{{ authToken }}'
+  flow:
+  - function: 'setAuthToken'
+  - connect: {}
+  - emit:
+      channel: 'joinMatch'
+      data: '{{ matchId }}'
+  - think: 2
+  - loop:
+    - emit:
+        channel: 'sendMessage'
+        data:
+          matchId: '{{ matchId }}'
+          content: 'Load test message {{ $loopCount }} from user {{ userId }}'
+    - think: 1
+    count: 10
+  - think: 5
+  - disconnect: {}
+
+- name: 'HTTP Message Retrieval'
+  weight: 20
+  requests:
+  - get:
+      url: '/messages/{{ matchId }}'

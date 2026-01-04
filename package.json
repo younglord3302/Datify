@@ -1,0 +1,17 @@
+{
+  "name": "dating-app-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "bun@1.2.2",
+  "scripts": {
+    "build": "nx build",
+    "test": "nx test",
+    "lint": "nx lint",
+    "e2e": "nx e2e",
+    "install:all": "bun install",
+    "dev": "bun run nx dev"
+  },
+  "devDependencies": {
+    "nx": "^15.0.0"
+  }
+}

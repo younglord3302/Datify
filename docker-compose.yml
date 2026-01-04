@@ -1,0 +1,221 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: dating_app
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+    networks:
+      - dating_network
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    networks:
+      - dating_network
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  mongo:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_DATABASE: dating_app
+    networks:
+      - dating_network
+    volumes:
+      - mongo_data:/data/db
+    restart: unless-stopped
+
+  # Monitoring services
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.console.libraries=/etc/prometheus/console_libraries"
+      - "--web.console.templates=/etc/prometheus/consoles"
+      - "--storage.tsdb.retention.time=200h"
+      - "--web.enable-lifecycle"
+    ports:
+      - "9090:9090"
+    networks:
+      - dating_network
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards
+    ports:
+      - "3001:3000"
+    networks:
+      - dating_network
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    ports:
+      - "16686:16686"
+      - "14268:14268"
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    networks:
+      - dating_network
+    restart: unless-stopped
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:latest
+    ports:
+      - "3002:3001"
+    volumes:
+      - uptime_kuma_data:/app/data
+    networks:
+      - dating_network
+    restart: unless-stopped
+
+  auth-service:
+    build:
+      context: ./apps/auth-service
+    environment:
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-password}@postgres:5432/dating_app
+      - JWT_SECRET=${JWT_SECRET}
+      - PORT=8080
+    networks:
+      - dating_network
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+  api-gateway:
+    build:
+      context: ./apps/api-gateway
+    environment:
+      - AUTH_SERVICE_PORT=8080
+      - PROFILE_SERVICE_PORT=3002
+      - DISCOVERY_SERVICE_PORT=3003
+      - MESSAGING_SERVICE_PORT=3004
+      - BILLING_SERVICE_PORT=3005
+      - API_GATEWAY_PORT=3000
+    networks:
+      - dating_network
+    depends_on:
+      - auth-service
+      - profile-service
+      - discovery-service
+      - messaging-service
+      - billing-service
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+  profile-service:
+    build:
+      context: ./apps/profile-service
+    environment:
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-password}@postgres:5432/dating_app
+      - JWT_SECRET=${JWT_SECRET}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - PROFILE_SERVICE_PORT=3002
+    networks:
+      - dating_network
+    depends_on:
+      - postgres
+    volumes:
+      - profile_uploads:/app/uploads
+    restart: unless-stopped
+
+  discovery-service:
+    build:
+      context: ./apps/discovery-service
+    environment:
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-password}@postgres:5432/dating_app
+      - JWT_SECRET=${JWT_SECRET}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - PORT=3003
+    networks:
+      - dating_network
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+  messaging-service:
+    build:
+      context: ./apps/messaging-service
+    environment:
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-password}@postgres:5432/dating_app
+      - MONGODB_URL=mongodb://mongo:27017/dating_app
+      - JWT_SECRET=${JWT_SECRET}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - PORT=3003
+    networks:
+      - dating_network
+    depends_on:
+      - postgres
+      - mongo
+    restart: unless-stopped
+
+  billing-service:
+    build:
+      context: ./apps/billing-service
+    environment:
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-password}@postgres:5432/dating_app
+      - JWT_SECRET=${JWT_SECRET}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+      - BILLING_SERVICE_PORT=3005
+    networks:
+      - dating_network
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+  notification-service:
+    build:
+      context: ./apps/notification-service
+    environment:
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-password}@postgres:5432/dating_app
+      - JWT_SECRET=${JWT_SECRET}
+      - EMAIL_USER=${EMAIL_USER}
+      - EMAIL_PASS=${EMAIL_PASS}
+      - NOTIFICATION_SERVICE_PORT=3006
+    networks:
+      - dating_network
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./apps/web
+    networks:
+      - dating_network
+    ports:
+      - "80:80"
+    restart: unless-stopped
+
+networks:
+  dating_network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  mongo_data:
+  profile_uploads:
+  prometheus_data:
+  grafana_data:
+  uptime_kuma_data:
